@@ -18,6 +18,15 @@
   const FEEDBACK_COLUMNS = "feedback,true_label,feedback_at";
   // Added by supabase/07_district.sql (app location setting: Off / Area only / Precise)
   const LOCATION_COLUMNS = "district,state,location_mode";
+  // Added by supabase/09_farm.sql (where the farm is, picked in the app Profile)
+  const FARM_COLUMNS = "farm_state,farm_district,farm_granary";
+  // Granary area codes the app sends (DOSM paddy statistics), shown as in the app
+  const GRANARIES = {
+    MADA: "MADA (Muda)", KADA: "KADA (Kemubu)", IADA_KEMASIN_SEMERAK: "IADA Kemasin Semerak",
+    IADA_KERIAN: "IADA Kerian", IADA_SEBERANG_PERAK: "IADA Seberang Perak", IADA_BLS: "IADA Barat Laut Selangor",
+    IADA_PULAU_PINANG: "IADA Pulau Pinang", KETARA: "KETARA (Terengganu Utara)", IADA_PEKAN: "IADA Pekan",
+    IADA_ROMPIN: "IADA Rompin",
+  };
   const PAGE_SIZE = 25;
   const LOW_CONFIDENCE = 0.7;  // same as the app's "Not sure, retake" threshold
   const DAY = 24 * 60 * 60 * 1000;
@@ -130,14 +139,18 @@
     return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
   };
   const average = (values) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : null);
-  /** "Kuala Muda, Kedah" from the phone's map lookup, or null. */
-  const districtText = (s) => {
-    const parts = [s.district, s.state].map((v) => (v || "").trim()).filter(Boolean);
-    return parts.length ? [...new Set(parts)].join(", ") : null;
+  const joinPlace = (...parts) => {
+    const p = parts.map((v) => (v || "").trim()).filter(Boolean);
+    return p.length ? [...new Set(p)].join(", ") : null;
   };
-  /** Farm name the farmer typed, or else the district. */
-  const placeText = (s) => (s.area && s.area.trim()) || districtText(s);
-  const areaName = (s) => districtText(s) || (s.area ? s.area.trim() : null);
+  /** "Kuala Muda, Kedah" from the phone's map lookup (where the scan was made), or null. */
+  const districtText = (s) => joinPlace(s.district, s.state);
+  /** "Kota Setar, Kedah" picked in the app Profile (where the farm is), or null. */
+  const farmText = (s) => joinPlace(s.farm_district, s.farm_state);
+  const granaryName = (code) => (code ? GRANARIES[code] || code : null);
+  /** Farm or village name the farmer typed, or else the farm district, or else the scan district. */
+  const placeText = (s) => (s.area && s.area.trim()) || farmText(s) || districtText(s);
+  const areaName = (s) => farmText(s) || districtText(s) || (s.area ? s.area.trim() : null);
   const areaKey = (s) => { const n = areaName(s); return n ? n.toLowerCase() : null; };
   const hasPoint = (s) => s.latitude != null && s.longitude != null;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -418,17 +431,21 @@
   // ---------- data ----------
   let hasFeedback = true;
   let hasLocation = true;
+  let hasFarm = true;
   async function fetchAllScans() {
     const out = [];
     for (let from = 0; ; from += 1000) {
-      const columns = [SCAN_COLUMNS, hasFeedback && FEEDBACK_COLUMNS, hasLocation && LOCATION_COLUMNS]
-        .filter(Boolean).join(",");
+      const columns = [SCAN_COLUMNS, hasFeedback && FEEDBACK_COLUMNS, hasLocation && LOCATION_COLUMNS,
+        hasFarm && FARM_COLUMNS].filter(Boolean).join(",");
       const { data, error } = await db.from("scans").select(columns)
         .order("scanned_at", { ascending: false }).range(from, from + 999);
-      // 42703 = column does not exist: 05_feedback.sql or 07_district.sql has not been run yet
-      if (error && error.code === "42703" && (hasFeedback || hasLocation)) {
-        if (hasLocation && (/district|location_mode|\bstate\b/.test(error.message || "") || !hasFeedback)) hasLocation = false;
-        else hasFeedback = false;
+      // 42703 = column does not exist: 05, 07 or 09 .sql has not been run yet
+      if (error && error.code === "42703" && (hasFeedback || hasLocation || hasFarm)) {
+        const msg = error.message || "";
+        if (hasFarm && (/farm_/.test(msg) || (!hasFeedback && !hasLocation))) hasFarm = false;
+        else if (hasLocation && (/district|location_mode|\bstate\b/.test(msg) || !hasFeedback)) hasLocation = false;
+        else if (hasFeedback) hasFeedback = false;
+        else hasFarm = false;
         from -= 1000;
         continue;
       }
@@ -1045,6 +1062,32 @@
             <td class="num">${fmtInt(a.diseased)} (${fmtPct(a.diseased / a.total, 0)})</td>
             <td>${top ? `${swatch(top[0])}${escapeHtml(labelName(top[0]))}` : "–"}</td></tr>`;
         }).join("");
+
+    // Granary areas table (from the farm location in the app Profile)
+    const byGranary = new Map();
+    let noGranary = 0;
+    for (const s of scans) {
+      if (!s.farm_granary) { if (s.farm_state) noGranary += 1; continue; }
+      if (!byGranary.has(s.farm_granary)) byGranary.set(s.farm_granary, { total: 0, diseased: 0, farms: new Set(), labels: new Map() });
+      const g = byGranary.get(s.farm_granary);
+      g.total += 1;
+      g.farms.add(s.device_id);
+      if (isDiseased(s)) {
+        g.diseased += 1;
+        g.labels.set(s.label, (g.labels.get(s.label) || 0) + 1);
+      }
+    }
+    const grows = [...byGranary.entries()].sort((a, b) => b[1].diseased - a[1].diseased || b[1].total - a[1].total);
+    $("granary-table").querySelector("tbody").innerHTML = grows.length === 0
+      ? `<tr><td colspan="5" class="empty">${escapeHtml(t("gr.empty"))}</td></tr>`
+      : grows.map(([code, g]) => {
+          const top = [...g.labels.entries()].sort((x, y) => y[1] - x[1])[0];
+          return `<tr><td>${escapeHtml(granaryName(code))}</td><td class="num">${fmtInt(g.farms.size)}</td>
+            <td class="num">${fmtInt(g.total)}</td>
+            <td class="num">${fmtInt(g.diseased)} (${fmtPct(g.diseased / g.total, 0)})</td>
+            <td>${top ? `${swatch(top[0])}${escapeHtml(labelName(top[0]))}` : "–"}</td></tr>`;
+        }).join("");
+    $("granary-other").textContent = noGranary ? t("gr.other", { n: fmtInt(noGranary) }) : "";
   }
 
   // ---------- map ----------
@@ -1127,7 +1170,8 @@
     const q = $("s-search").value.trim().toLowerCase();
     return scansInRange().filter((s) =>
       (!label || s.label === label) &&
-      (!q || [s.area, s.district, s.state, s.app_version].some((v) => (v || "").toLowerCase().includes(q))));
+      (!q || [s.area, s.district, s.state, s.farm_district, s.farm_state, granaryName(s.farm_granary), s.app_version]
+        .some((v) => (v || "").toLowerCase().includes(q))));
   }
 
   function renderScans() {
@@ -1187,6 +1231,7 @@
       [t("d.scanned"), `${fmtDateTime(s.scanned_at)} (${timeAgo(s.scanned_at)})`],
       [t("d.received"), s.received_at ? fmtDateTime(s.received_at) : "–"],
       [t("d.area"), escapeHtml(s.area || "–")],
+      [t("d.farm"), escapeHtml(joinPlace(farmText(s), granaryName(s.farm_granary)) || "–")],
       [t("d.district"), escapeHtml(districtText(s) || "–")],
       [t("d.location"), hasLoc ? `${s.latitude.toFixed(3)}, ${s.longitude.toFixed(3)}` : "–"],
       [t("d.locMode"), escapeHtml(locationModeText(s))],
@@ -1223,7 +1268,7 @@
   function downloadCsv() {
     const rows = filteredScans();
     const head = ["scanned_at", "received_at", "label", "confidence", "used_tta", "inference_ms", "area",
-      "latitude", "longitude", "district", "state", "location_mode", "app_version", "model_version", "feedback", "true_label", "feedback_at", "device_id", "id"];
+      "latitude", "longitude", "district", "state", "location_mode", "farm_state", "farm_district", "farm_granary", "app_version", "model_version", "feedback", "true_label", "feedback_at", "device_id", "id"];
     const cell = (v) => {
       const s = v == null ? "" : String(v);
       return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;

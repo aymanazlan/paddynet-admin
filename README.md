@@ -11,6 +11,7 @@ paddynet-admin/
   supabase/06_model_v2.sql         model v2 (mnv4s-v2) row, made the current model
   supabase/07_district.sql         app location setting (Off / Area only / Precise): district columns, district outbreak alerts
   supabase/08_tta_results.sql      test results with the app's 3-view TTA for v1 and v2 (Model page "With TTA")
+  supabase/09_farm.sql             farm location from the app Profile (state, district, granary area)
   dashboard/             the admin website (plain HTML, CSS, JavaScript)
     index.html
     css/style.css
