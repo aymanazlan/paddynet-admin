@@ -10,6 +10,7 @@ paddynet-admin/
   supabase/05_feedback.sql         farmer answers to "Was this result right?" (field accuracy)
   supabase/06_model_v2.sql         model v2 (mnv4s-v2) row, made the current model
   supabase/07_district.sql         app location setting (Off / Area only / Precise): district columns, district outbreak alerts
+  supabase/08_tta_results.sql      test results with the app's 3-view TTA for v1 and v2 (Model page "With TTA")
   dashboard/             the admin website (plain HTML, CSS, JavaScript)
     index.html
     css/style.css
