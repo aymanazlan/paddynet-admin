@@ -16,6 +16,8 @@
     "id,device_id,label,confidence,used_tta,inference_ms,scanned_at,received_at,area,latitude,longitude,app_version,model_version";
   // Added by supabase/05_feedback.sql; the dashboard still works without them
   const FEEDBACK_COLUMNS = "feedback,true_label,feedback_at";
+  // Added by supabase/07_district.sql (app location setting: Off / Area only / Precise)
+  const LOCATION_COLUMNS = "district,state,location_mode";
   const PAGE_SIZE = 25;
   const LOW_CONFIDENCE = 0.7;  // same as the app's "Not sure, retake" threshold
   const DAY = 24 * 60 * 60 * 1000;
@@ -128,7 +130,16 @@
     return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
   };
   const average = (values) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : null);
-  const areaKey = (s) => (s.area ? s.area.trim().toLowerCase() : null);
+  /** "Kuala Muda, Kedah" from the phone's map lookup, or null. */
+  const districtText = (s) => {
+    const parts = [s.district, s.state].map((v) => (v || "").trim()).filter(Boolean);
+    return parts.length ? [...new Set(parts)].join(", ") : null;
+  };
+  /** Farm name the farmer typed, or else the district. */
+  const placeText = (s) => (s.area && s.area.trim()) || districtText(s);
+  const areaName = (s) => districtText(s) || (s.area ? s.area.trim() : null);
+  const areaKey = (s) => { const n = areaName(s); return n ? n.toLowerCase() : null; };
+  const hasPoint = (s) => s.latitude != null && s.longitude != null;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function displayName(user = state.user) {
@@ -406,14 +417,21 @@
 
   // ---------- data ----------
   let hasFeedback = true;
+  let hasLocation = true;
   async function fetchAllScans() {
     const out = [];
     for (let from = 0; ; from += 1000) {
-      const columns = hasFeedback ? `${SCAN_COLUMNS},${FEEDBACK_COLUMNS}` : SCAN_COLUMNS;
+      const columns = [SCAN_COLUMNS, hasFeedback && FEEDBACK_COLUMNS, hasLocation && LOCATION_COLUMNS]
+        .filter(Boolean).join(",");
       const { data, error } = await db.from("scans").select(columns)
         .order("scanned_at", { ascending: false }).range(from, from + 999);
-      // 42703 = column does not exist: 05_feedback.sql has not been run yet
-      if (error && error.code === "42703" && hasFeedback) { hasFeedback = false; from -= 1000; continue; }
+      // 42703 = column does not exist: 05_feedback.sql or 07_district.sql has not been run yet
+      if (error && error.code === "42703" && (hasFeedback || hasLocation)) {
+        if (hasLocation && (/district|location_mode|\bstate\b/.test(error.message || "") || !hasFeedback)) hasLocation = false;
+        else hasFeedback = false;
+        from -= 1000;
+        continue;
+      }
       if (error) throw error;
       out.push(...data);
       if (data.length < 1000 || out.length >= 100000) break;
@@ -501,7 +519,7 @@
     state.scans.unshift(scan);
     state.scans.sort((a, b) => (a.scanned_at < b.scanned_at ? 1 : -1));
     markFresh(scan.id);
-    toast(t("rt.new", { label: labelName(scan.label), area: scan.area || t("ov.noArea") }));
+    toast(t("rt.new", { label: labelName(scan.label), area: placeText(scan) || t("ov.noArea") }));
     scheduleRender(true);
   }
   function onScanUpdated(scan) {
@@ -556,13 +574,22 @@
       ? `<li class="muted small">${escapeHtml(t("top.noAlerts"))}</li>`
       : state.alerts.slice(0, 6).map((a, i) => `<li class="alert-item" data-alert="${i}">
           ${swatch(a.label)}<b>${escapeHtml(labelName(a.label))}</b><br>
-          <span class="sub">${escapeHtml(a.area || "–")} · ${t("map.within", { n: fmtInt(a.scan_count), km: state.alertRule.radius })} · ${timeAgo(a.last_seen)}</span>
+          <span class="sub">${escapeHtml(alertPlace(a))} · ${escapeHtml(alertWithin(a))} · ${timeAgo(a.last_seen)}</span>
         </li>`).join("");
   }
+  // Two kinds of alert: a circle around located scans, or a whole district (area-only scans).
+  // Before 07_district.sql the server only sends circles, without a kind.
+  const isDistrictAlert = (a) => a.kind === "district" || a.center_lat == null;
+  const alertPlace = (a) => (isDistrictAlert(a) ? districtText(a) : a.area || districtText(a)) || "–";
+  const alertWithin = (a) => (isDistrictAlert(a)
+    ? t("map.inDistrict", { n: fmtInt(a.scan_count) })
+    : t("map.within", { n: fmtInt(a.scan_count), km: state.alertRule.radius }));
+
   function showAlertOnMap(i) {
     const a = state.alerts[i];
     if (!a) return;
     closeMenus();
+    if (isDistrictAlert(a)) { goTo("alerts"); return; }
     goTo("map");
     map.fitPending = false;
     map.setView([a.center_lat, a.center_lng], 14);
@@ -677,7 +704,7 @@
     const total = scans.length;
     const diseased = scans.filter(isDiseased).length;
     const areas = new Set(scans.map(areaKey).filter(Boolean));
-    const noArea = scans.filter((s) => !s.area).length;
+    const noArea = scans.filter((s) => !areaKey(s)).length;
     const devices = new Set(scans.map((s) => s.device_id)).size;
 
     $("t-total").textContent = fmtInt(total);
@@ -722,7 +749,7 @@
       ? `<li class="empty">${escapeHtml(t("ov.noScans"))}</li>`
       : latest.map((s) => `<li data-scan="${escapeHtml(s.id)}" class="${state.fresh.has(s.id) ? "fresh" : ""}">
           <span>${swatch(s.label)}<b>${escapeHtml(labelName(s.label))}</b> <span class="sub">${fmtPct(s.confidence)}</span><br>
-            <span class="sub">${escapeHtml(s.area || t("ov.noArea"))}</span></span>
+            <span class="sub">${escapeHtml(placeText(s) || t("ov.noArea"))}</span></span>
           <span class="sub">${timeAgo(s.scanned_at)}</span>
         </li>`).join("");
 
@@ -730,7 +757,7 @@
       ? `<li class="empty">${escapeHtml(t("al.empty"))}</li>`
       : state.alerts.slice(0, 5).map((a, i) => `<li data-alert="${i}">
           <span>${swatch(a.label)}<b>${escapeHtml(labelName(a.label))}</b><br>
-            <span class="sub">${escapeHtml(a.area || "–")} · ${t("map.within", { n: fmtInt(a.scan_count), km: state.alertRule.radius })}</span></span>
+            <span class="sub">${escapeHtml(alertPlace(a))} · ${escapeHtml(alertWithin(a))}</span></span>
           <span class="sub">${timeAgo(a.last_seen)}</span>
         </li>`).join("");
   }
@@ -804,7 +831,7 @@
     const groups = new Map();
     for (const s of located) {
       const key = areaKey(s) || `${s.latitude.toFixed(1)},${s.longitude.toFixed(1)}`;
-      if (!groups.has(key)) groups.set(key, { name: s.area ? s.area.trim() : null, pts: [] });
+      if (!groups.has(key)) groups.set(key, { name: areaName(s), pts: [] });
       groups.get(key).pts.push(s);
     }
     const best = [...groups.values()].sort((a, b) => b.pts.length - a.pts.length)[0];
@@ -1001,7 +1028,7 @@
     for (const s of scans) {
       const key = areaKey(s);
       if (!key) continue;
-      if (!byArea.has(key)) byArea.set(key, { name: s.area.trim(), total: 0, diseased: 0, labels: new Map() });
+      if (!byArea.has(key)) byArea.set(key, { name: areaName(s), total: 0, diseased: 0, labels: new Map() });
       const a = byArea.get(key);
       a.total += 1;
       if (isDiseased(s)) {
@@ -1032,7 +1059,9 @@
       map.fitPending = true;
     }
     setTimeout(() => map.invalidateSize(), 0);
-    $("map-note").textContent = t("map.note", { km: state.alertRule.radius });
+    const areaOnly = scansInRange().filter((s) => !hasPoint(s) && districtText(s)).length;
+    $("map-note").textContent = t("map.note", { km: state.alertRule.radius, days: state.alertRule.days })
+      + (areaOnly ? " " + t("map.areaOnly", { n: fmtInt(areaOnly) }) : "");
 
     $("map-legend").innerHTML = LABELS.map((l) => `<label>
         <input type="checkbox" data-label="${escapeHtml(l)}" ${state.hiddenOnMap.has(l) ? "" : "checked"}>
@@ -1050,19 +1079,24 @@
     const surface = cssVar("--surface");
     const points = scansInRange().filter((s) => s.latitude != null && s.longitude != null && !state.hiddenOnMap.has(s.label));
     const bounds = [];
+    // Same as the app: dots older than the alert window are faded
+    const recentFrom = Date.now() - state.alertRule.days * 864e5;
     for (const s of points) {
       bounds.push([s.latitude, s.longitude]);
+      const old = new Date(s.scanned_at).getTime() < recentFrom;
       L.circleMarker([s.latitude, s.longitude], {
-        radius: 7, color: surface, weight: 2, fillColor: colorOf(s.label), fillOpacity: 0.9,
+        radius: 7, color: surface, weight: 2, fillColor: colorOf(s.label),
+        fillOpacity: old ? 0.25 : 0.9, opacity: old ? 0.5 : 1,
       }).bindPopup(`<b>${escapeHtml(labelName(s.label))}</b> (${fmtPct(s.confidence)})<br>
-          ${escapeHtml(s.area || t("ov.noArea"))}<br>${fmtDateTime(s.scanned_at)}`).addTo(mapLayer);
+          ${escapeHtml(placeText(s) || t("ov.noArea"))}<br>${fmtDateTime(s.scanned_at)}
+          ${old ? `<br><i>${escapeHtml(t("map.old", { days: state.alertRule.days }))}</i>` : ""}`).addTo(mapLayer);
     }
-    for (const a of state.alerts) {
+    for (const a of state.alerts.filter((x) => !isDistrictAlert(x))) {
       L.circle([a.center_lat, a.center_lng], {
         radius: state.alertRule.radius * 1000, color: colorOf(a.label), weight: 2, dashArray: "6 6", fill: false,
       }).bindPopup(`<b>${escapeHtml(t("map.alert", { label: labelName(a.label) }))}</b><br>
           ${escapeHtml(t("map.within", { n: fmtInt(a.scan_count), km: state.alertRule.radius }))}<br>
-          ${escapeHtml(a.area || "")}`).addTo(mapLayer);
+          ${escapeHtml(a.area || districtText(a) || "")}`).addTo(mapLayer);
     }
     if (map.fitPending && bounds.length) {
       map.fitBounds(bounds, { padding: [30, 30], maxZoom: 13 });
@@ -1079,11 +1113,11 @@
     $("alert-table").hidden = rows.length === 0;
     $("alert-table").querySelector("tbody").innerHTML = rows.map((a, i) => `<tr>
         <td>${swatch(a.label)}<b>${escapeHtml(labelName(a.label))}</b></td>
-        <td>${escapeHtml(a.area || "–")}</td>
+        <td>${escapeHtml(alertPlace(a))}${isDistrictAlert(a) ? `<br><span class="sub">${escapeHtml(t("al.district"))}</span>` : ""}</td>
         <td class="num">${fmtInt(a.scan_count)}</td>
         <td>${fmtDate(a.first_seen)}</td>
         <td>${timeAgo(a.last_seen)}</td>
-        <td><button class="btn btn-small" data-alert="${i}" type="button">${escapeHtml(t("al.show"))}</button></td>
+        <td>${isDistrictAlert(a) ? "" : `<button class="btn btn-small" data-alert="${i}" type="button">${escapeHtml(t("al.show"))}</button>`}</td>
       </tr>`).join("");
   }
 
@@ -1093,7 +1127,7 @@
     const q = $("s-search").value.trim().toLowerCase();
     return scansInRange().filter((s) =>
       (!label || s.label === label) &&
-      (!q || (s.area || "").toLowerCase().includes(q) || (s.app_version || "").toLowerCase().includes(q)));
+      (!q || [s.area, s.district, s.state, s.app_version].some((v) => (v || "").toLowerCase().includes(q))));
   }
 
   function renderScans() {
@@ -1107,8 +1141,8 @@
           <td>${fmtDateTime(s.scanned_at)}</td>
           <td>${swatch(s.label)}${escapeHtml(labelName(s.label))}</td>
           <td class="num">${fmtPct(s.confidence)}</td>
-          <td>${escapeHtml(s.area || "–")}</td>
-          <td>${s.latitude != null ? `${s.latitude.toFixed(3)}, ${s.longitude.toFixed(3)}` : "–"}</td>
+          <td>${escapeHtml(placeText(s) || "–")}</td>
+          <td>${locationCell(s)}</td>
           <td>${s.used_tta ? t("yes") : t("no")}</td>
           <td>${escapeHtml(s.app_version || "–")}</td>
           <td>${feedbackCell(s)}</td>
@@ -1135,6 +1169,16 @@
     });
   }
 
+  function locationCell(s) {
+    if (hasPoint(s)) return `${s.latitude.toFixed(3)}, ${s.longitude.toFixed(3)}`;
+    // The Area column already shows the district
+    return districtText(s) ? `<span class="sub">${escapeHtml(t("loc.area"))}</span>` : "–";
+  }
+  function locationModeText(s) {
+    const mode = s.location_mode || (hasPoint(s) ? "precise" : districtText(s) ? "area" : null);
+    return mode ? t(`loc.${mode}`) : "–";
+  }
+
   function showScan(id) {
     const s = state.scans.find((x) => x.id === id);
     if (!s) return;
@@ -1143,7 +1187,9 @@
       [t("d.scanned"), `${fmtDateTime(s.scanned_at)} (${timeAgo(s.scanned_at)})`],
       [t("d.received"), s.received_at ? fmtDateTime(s.received_at) : "–"],
       [t("d.area"), escapeHtml(s.area || "–")],
+      [t("d.district"), escapeHtml(districtText(s) || "–")],
       [t("d.location"), hasLoc ? `${s.latitude.toFixed(3)}, ${s.longitude.toFixed(3)}` : "–"],
+      [t("d.locMode"), escapeHtml(locationModeText(s))],
       [t("d.tta"), s.used_tta ? t("yes") : t("no")],
       [t("d.speed"), s.inference_ms != null ? `${s.inference_ms} ms` : "–"],
       [t("d.farmer"), feedbackText(s)],
@@ -1177,7 +1223,7 @@
   function downloadCsv() {
     const rows = filteredScans();
     const head = ["scanned_at", "received_at", "label", "confidence", "used_tta", "inference_ms", "area",
-      "latitude", "longitude", "app_version", "model_version", "feedback", "true_label", "feedback_at", "device_id", "id"];
+      "latitude", "longitude", "district", "state", "location_mode", "app_version", "model_version", "feedback", "true_label", "feedback_at", "device_id", "id"];
     const cell = (v) => {
       const s = v == null ? "" : String(v);
       return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
