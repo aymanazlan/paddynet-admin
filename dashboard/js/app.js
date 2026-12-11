@@ -58,6 +58,7 @@
   let dailyChart = null;
   let map = null;
   let mapLayer = null;
+  let meLayer = null;
   let pollTimer = null;
   let rtChannel = null;
   let lastActivity = Date.now();
@@ -1099,6 +1100,8 @@
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       }).addTo(map);
       mapLayer = L.layerGroup().addTo(map);
+      meLayer = L.layerGroup().addTo(map);
+      addLocateControl();
       map.fitPending = true;
     }
     setTimeout(() => map.invalidateSize(), 0);
@@ -1117,11 +1120,33 @@
     drawMapMarkers();
   }
 
+  // Same line styles as the app, so two circles in the same place still show as two rings
+  const ALERT_DASH = { "Blast": null, "Bacterial Leaf Blight": "14 6", "Brown Spot": "6 5" };
+
   function drawMapMarkers() {
     mapLayer.clearLayers();
     const surface = cssVar("--surface");
     const points = scansInRange().filter((s) => s.latitude != null && s.longitude != null && !state.hiddenOnMap.has(s.label));
     const bounds = [];
+    // Outbreak circles first (under the dots): all faint fills, then all outlines,
+    // biggest outbreak first and thickest, so a smaller circle on top never hides it.
+    const circles = state.alerts
+      .filter((x) => !isDistrictAlert(x) && !state.hiddenOnMap.has(x.label))
+      .sort((a, b) => b.scan_count - a.scan_count);
+    const radius = state.alertRule.radius * 1000;
+    for (const a of circles) {
+      L.circle([a.center_lat, a.center_lng], {
+        radius, stroke: false, fillColor: colorOf(a.label), fillOpacity: 0.12, interactive: false,
+      }).addTo(mapLayer);
+    }
+    circles.forEach((a, i) => {
+      L.circle([a.center_lat, a.center_lng], {
+        radius, color: colorOf(a.label), weight: i === 0 ? 4 : 3, opacity: 0.95,
+        dashArray: ALERT_DASH[a.label] || null, fill: false,
+      }).bindPopup(`<b>${escapeHtml(t("map.alert", { label: labelName(a.label) }))}</b><br>
+          ${escapeHtml(t("map.within", { n: fmtInt(a.scan_count), km: state.alertRule.radius }))}<br>
+          ${escapeHtml(a.area || districtText(a) || "")}`).addTo(mapLayer);
+    });
     // Same as the app: dots older than the alert window are faded
     const recentFrom = Date.now() - state.alertRule.days * 864e5;
     for (const s of points) {
@@ -1134,17 +1159,47 @@
           ${escapeHtml(placeText(s) || t("ov.noArea"))}<br>${fmtDateTime(s.scanned_at)}
           ${old ? `<br><i>${escapeHtml(t("map.old", { days: state.alertRule.days }))}</i>` : ""}`).addTo(mapLayer);
     }
-    for (const a of state.alerts.filter((x) => !isDistrictAlert(x))) {
-      L.circle([a.center_lat, a.center_lng], {
-        radius: state.alertRule.radius * 1000, color: colorOf(a.label), weight: 2, dashArray: "6 6", fill: false,
-      }).bindPopup(`<b>${escapeHtml(t("map.alert", { label: labelName(a.label) }))}</b><br>
-          ${escapeHtml(t("map.within", { n: fmtInt(a.scan_count), km: state.alertRule.radius }))}<br>
-          ${escapeHtml(a.area || districtText(a) || "")}`).addTo(mapLayer);
-    }
     if (map.fitPending && bounds.length) {
       map.fitBounds(bounds, { padding: [30, 30], maxZoom: 13 });
       map.fitPending = false;
     }
+  }
+
+  /** "My location" button: zooms to where this computer or phone is (asks the browser first). */
+  function addLocateControl() {
+    const Locate = L.Control.extend({
+      options: { position: "topleft" },
+      onAdd() {
+        const box = L.DomUtil.create("div", "leaflet-bar map-locate");
+        const btn = L.DomUtil.create("a", "", box);
+        btn.href = "#";
+        btn.setAttribute("role", "button");
+        btn.title = t("map.myLoc");
+        btn.setAttribute("aria-label", t("map.myLoc"));
+        btn.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>`;
+        L.DomEvent.disableClickPropagation(box);
+        L.DomEvent.on(btn, "click", (e) => { L.DomEvent.preventDefault(e); locateMe(btn); });
+        return box;
+      },
+    });
+    map.addControl(new Locate());
+  }
+  function locateMe(btn) {
+    if (!navigator.geolocation) { toast(t("map.locFail")); return; }
+    btn.classList.add("busy");
+    navigator.geolocation.getCurrentPosition((pos) => {
+      btn.classList.remove("busy");
+      const ll = [pos.coords.latitude, pos.coords.longitude];
+      meLayer.clearLayers();
+      L.circle(ll, { radius: Math.min(pos.coords.accuracy || 0, 2000), color: "#6B21A8", weight: 1, fillOpacity: 0.08, interactive: false }).addTo(meLayer);
+      L.circleMarker(ll, { radius: 8, color: "#FFFFFF", weight: 3, fillColor: "#6B21A8", fillOpacity: 1 })
+        .bindPopup(escapeHtml(t("map.you"))).addTo(meLayer);
+      map.fitPending = false;
+      map.setView(ll, 14);
+    }, () => {
+      btn.classList.remove("busy");
+      toast(t("map.locFail"));
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
   }
 
   // ---------- alerts ----------

@@ -162,12 +162,15 @@
 
     // Map
     "map.title": "Reports on the map",
-    "map.note": "Only scans with Precise location are shown, rounded to about 100 m. Dashed circles are outbreak alerts ({km} km). Faded dots are older than {days} days.",
+    "map.note": "Only scans with Precise location are shown, rounded to about 100 m. Circles are outbreak alerts ({km} km): Blast solid line, Bacterial Leaf Blight long dashes, Brown Spot short dashes. Untick a disease above to hide its dots and circles. Faded dots are older than {days} days.",
     "map.alert": "Alert: {label}",
     "map.within": "{n} scans within {km} km",
     "map.inDistrict": "{n} scans in this district",
     "map.areaOnly": "{n} scans in this period are Area only (district, no map dot); see Alerts and Scans.",
     "map.old": "Older than {days} days",
+    "map.myLoc": "Zoom to my location",
+    "map.you": "You are here",
+    "map.locFail": "Could not get your location. Allow location for this site in the browser and try again.",
 
     // Alerts
     "al.title": "Possible outbreaks",
@@ -531,12 +534,15 @@
     "th.common": "Penyakit paling biasa",
 
     "map.title": "Laporan di peta",
-    "map.note": "Hanya imbasan dengan lokasi Tepat dipaparkan, dibundarkan kira-kira 100 m. Bulatan putus-putus ialah amaran wabak ({km} km). Titik pudar lebih lama daripada {days} hari.",
+    "map.note": "Hanya imbasan dengan lokasi Tepat dipaparkan, dibundarkan kira-kira 100 m. Bulatan ialah amaran wabak ({km} km): Karah garis penuh, Hawar Daun Bakteria sengkang panjang, Bintik Perang sengkang pendek. Nyahtanda penyakit di atas untuk menyembunyikan titik dan bulatannya. Titik pudar lebih lama daripada {days} hari.",
     "map.alert": "Amaran: {label}",
     "map.within": "{n} imbasan dalam {km} km",
     "map.inDistrict": "{n} imbasan dalam daerah ini",
     "map.areaOnly": "{n} imbasan dalam tempoh ini ialah Kawasan sahaja (daerah, tiada titik di peta); lihat Amaran dan Imbasan.",
     "map.old": "Lebih lama daripada {days} hari",
+    "map.myLoc": "Zum ke lokasi saya",
+    "map.you": "Anda di sini",
+    "map.locFail": "Tidak dapat mendapatkan lokasi anda. Benarkan lokasi untuk laman ini dalam pelayar dan cuba lagi.",
 
     "al.title": "Kemungkinan wabak",
     "al.rule": "Amaran dipaparkan apabila sekurang-kurangnya <b>{min}</b> imbasan penyakit yang sama berada dalam lingkungan <b>{km}</b> km antara satu sama lain dalam <b>{days}</b> hari lepas, atau berada dalam daerah yang sama (bagi petani yang berkongsi kawasan sahaja). Ini amaran awal untuk memeriksa sawah, bukan wabak yang disahkan.",
