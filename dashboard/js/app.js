@@ -28,6 +28,7 @@
     IADA_ROMPIN: "IADA Rompin",
   };
   const PAGE_SIZE = 25;
+  const MIN_COMPARE_SCANS = 5;  // fewer scans than this in the earlier period: no change arrows
   const LOW_CONFIDENCE = 0.7;  // same as the app's "Not sure, retake" threshold
   const DAY = 24 * 60 * 60 * 1000;
   const IDLE_WARNING_S = 60;
@@ -736,7 +737,8 @@
     $("t-alerts").classList.toggle("has-alerts", state.alerts.length > 0);
     $("t-alerts-sub").textContent = t("tile.alertsSub", { days: state.alertRule.days });
 
-    if (prev) {
+    // With only a few scans in the earlier period, a % change (e.g. "▲200%" from 1 to 3) is noise, so hide it
+    if (prev && prev.length >= MIN_COMPARE_SCANS) {
       const prevDiseased = prev.filter(isDiseased).length;
       delta($("t-total-delta"), total, prev.length);
       delta($("t-diseased-delta"), total ? diseased / total : 0, prev.length ? prevDiseased / prev.length : null, { goodWhenUp: false, points: true });
