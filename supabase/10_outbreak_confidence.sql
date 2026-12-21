@@ -13,7 +13,7 @@ language sql stable security invoker set search_path = public as $$
   with recent as (
     select * from scans
     where label <> 'Normal' and scanned_at >= now() - make_interval(days => window_days)
-      and confidence >= 0.7   -- same as the app's "Not sure, retake" threshold
+      and confidence >= 0.7::real   -- same as the app's "Not sure, retake" threshold
   ),
   located as (
     select * from recent where latitude is not null and longitude is not null
