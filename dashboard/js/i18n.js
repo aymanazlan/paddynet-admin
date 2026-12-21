@@ -174,7 +174,7 @@
 
     // Alerts
     "al.title": "Possible outbreaks",
-    "al.rule": "An alert shows when at least <b>{min}</b> scans of the same disease are within <b>{km}</b> km of each other in the last <b>{days}</b> days, or are in the same district (for farmers who share their area only). It is an early warning to check the field, not a confirmed outbreak.",
+    "al.rule": "An alert shows when at least <b>{min}</b> scans of the same disease are within <b>{km}</b> km of each other in the last <b>{days}</b> days, or are in the same district (for farmers who share their area only). Scans below 70% confidence do not count. It is an early warning to check the field, not a confirmed outbreak.",
     "al.min": "Min scans",
     "al.radius": "Within (km)",
     "al.days": "Last (days)",
@@ -545,7 +545,7 @@
     "map.locFail": "Tidak dapat mendapatkan lokasi anda. Benarkan lokasi untuk laman ini dalam pelayar dan cuba lagi.",
 
     "al.title": "Kemungkinan wabak",
-    "al.rule": "Amaran dipaparkan apabila sekurang-kurangnya <b>{min}</b> imbasan penyakit yang sama berada dalam lingkungan <b>{km}</b> km antara satu sama lain dalam <b>{days}</b> hari lepas, atau berada dalam daerah yang sama (bagi petani yang berkongsi kawasan sahaja). Ini amaran awal untuk memeriksa sawah, bukan wabak yang disahkan.",
+    "al.rule": "Amaran dipaparkan apabila sekurang-kurangnya <b>{min}</b> imbasan penyakit yang sama berada dalam lingkungan <b>{km}</b> km antara satu sama lain dalam <b>{days}</b> hari lepas, atau berada dalam daerah yang sama (bagi petani yang berkongsi kawasan sahaja). Imbasan dengan keyakinan bawah 70% tidak dikira. Ini amaran awal untuk memeriksa sawah, bukan wabak yang disahkan.",
     "al.min": "Imbasan minimum",
     "al.radius": "Jarak (km)",
     "al.days": "Tempoh (hari)",
